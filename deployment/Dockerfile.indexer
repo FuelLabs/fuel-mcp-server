@@ -10,8 +10,10 @@ RUN apt-get update \
       unzip \
  && rm -rf /var/lib/apt/lists/*
 
-RUN curl -fsSL https://bun.sh/install | bash
-ENV PATH="/root/.bun/bin:$PATH"
+# Install bun outside /root so the non-root runtime user can execute it.
+ENV BUN_INSTALL=/usr/local
+RUN curl -fsSL https://bun.sh/install | bash \
+ && bun --version
 
 WORKDIR /app
 
@@ -24,7 +26,13 @@ COPY src/chunker.ts ./src/chunker.ts
 ENV NODE_OPTIONS="--max-old-space-size=4096"
 
 # Create directory for index output
-RUN mkdir -p /app/vectra_index
+RUN mkdir -p /app/vectra_index \
+ && chown 1000:1000 /app/vectra_index
+
+# Run as the unprivileged "node" user (uid/gid 1000) from the base image.
+ENV TRANSFORMERS_CACHE_DIR=/tmp/hf-cache \
+    BUN_RUNTIME_TRANSPILER_CACHE_PATH=0
+USER 1000:1000
 
 # Default command runs the indexer
 # Arguments should be passed at runtime via k8s args

@@ -1,11 +1,12 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import { queryDocs, log } from "./query.js";
-import { env } from "@xenova/transformers";
+import { queryDocs, log, getServerQueryConfig } from "./query.js";
 import * as fs from "fs/promises";
 import * as path from "path";
 
-env.cacheDir = "";
+// Input bounds for the public searchFuelDocs tool.
+export const MAX_QUERY_LENGTH = 1000;
+export const MAX_RESULTS = 20;
 
 export function createFuelMCPServer(): McpServer {
   const server = new McpServer({
@@ -24,29 +25,32 @@ function registerTools(server: McpServer): void {
     {
       query: z
         .string()
+        .min(1)
+        .max(MAX_QUERY_LENGTH)
         .describe("The search query for Fuel and Sway documentation."),
-      indexPath: z
-        .string()
-        .optional()
-        .describe("Optional: Specify the Vectra index path."),
-      modelName: z
-        .string()
-        .optional()
-        .describe("Optional: Specify the embedding model name."),
+      // indexPath / modelName are server-side config only (see getServerQueryConfig).
       nResults: z
         .number()
         .int()
         .positive()
+        .max(MAX_RESULTS)
         .optional()
         .describe(
           "Optional: Specify the number of search results (default 5)."
         ),
     },
-    async ({ query, indexPath, modelName, nResults }) => {
+    async ({ query, nResults }) => {
       log(`MCP Tool 'searchFuelDocs' called with query: "${query}"`);
 
+      const { indexPath, modelName } = getServerQueryConfig();
+
       try {
-        const results = await queryDocs(query, indexPath, modelName, nResults);
+        const results = await queryDocs(
+          query,
+          indexPath,
+          modelName,
+          nResults
+        );
 
         const formattedResults = Array.isArray(results)
           ? results

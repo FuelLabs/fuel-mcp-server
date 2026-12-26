@@ -5,8 +5,8 @@ import path from "path";
 import { createHash } from "crypto";
 import { chunkMarkdown, type MarkdownChunk } from './chunker';
 
-// Disable local cache for transformers.js models
-env.cacheDir = '';
+// Fixed model cache dir; must be writable (e.g. /tmp emptyDir with a read-only rootfs).
+env.cacheDir = process.env.TRANSFORMERS_CACHE_DIR || "/tmp/hf-cache";
 
 // Constants
 const BATCH_SIZE = 25; // Process N chunks at a time for embedding (reduced for memory)

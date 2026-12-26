@@ -10,8 +10,10 @@ RUN apt-get update \
       unzip \
  && rm -rf /var/lib/apt/lists/*
 
-RUN curl -fsSL https://bun.sh/install | bash
-ENV PATH="/root/.bun/bin:$PATH"
+# Install bun outside /root so the non-root runtime user can execute it.
+ENV BUN_INSTALL=/usr/local
+RUN curl -fsSL https://bun.sh/install | bash \
+ && bun --version
 
 WORKDIR /app
 
@@ -33,5 +35,11 @@ RUN chmod +x ./entrypoint.sh
 
  
 EXPOSE 3500
+
+# Run as the unprivileged "node" user (uid/gid 1000) from the base image.
+# Writable paths at runtime: /tmp (model cache) and the index volume only.
+ENV TRANSFORMERS_CACHE_DIR=/tmp/hf-cache \
+    BUN_RUNTIME_TRANSPILER_CACHE_PATH=0
+USER 1000:1000
 
 ENTRYPOINT ["./entrypoint.sh"]

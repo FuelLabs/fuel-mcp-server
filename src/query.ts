@@ -1,12 +1,25 @@
 import { LocalIndex } from 'vectra';
 import { pipeline, env, type FeatureExtractionPipeline } from '@xenova/transformers';
 
-// Disable local cache for transformers.js models
-env.cacheDir = '';
+// Fixed, server-owned model cache dir. Never derive it from request input.
+// An empty cacheDir made transformers.js write under the process cwd (/app).
+export const MODEL_CACHE_DIR = process.env.TRANSFORMERS_CACHE_DIR || "/tmp/hf-cache";
+env.cacheDir = MODEL_CACHE_DIR;
 
 // --- Constants ---
-const DEFAULT_MODEL = "Xenova/all-MiniLM-L6-v2";
-const DEFAULT_VECTRA_INDEX_PATH = process.env.VECTRA_INDEX_PATH || "./vectra_index";
+export const DEFAULT_MODEL = "Xenova/all-MiniLM-L6-v2";
+export const DEFAULT_VECTRA_INDEX_PATH = process.env.VECTRA_INDEX_PATH || "./vectra_index";
+
+/**
+ * Index path and embedding model for the MCP server. Set by the operator via
+ * env (VECTRA_INDEX_PATH, EMBEDDING_MODEL); never by MCP clients.
+ */
+export function getServerQueryConfig(): { indexPath: string; modelName: string } {
+    return {
+        indexPath: process.env.VECTRA_INDEX_PATH || DEFAULT_VECTRA_INDEX_PATH,
+        modelName: process.env.EMBEDDING_MODEL || DEFAULT_MODEL,
+    };
+}
 const MIN_SCORE_THRESHOLD = 0.7; // Filter out low-relevance results
 const MIN_CONTENT_LENGTH = 50; // Filter out very short snippets
 
