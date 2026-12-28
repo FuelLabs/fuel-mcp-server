@@ -1,6 +1,9 @@
 // End-to-end check of POST /mcp with the real Express app and MCP SDK.
 // Guards against "Already connected to a transport" 500s when one McpServer
 // is shared across requests.
+// Runs in its own `bun test` process (via http.e2e.test.ts): other test files call
+// mock.module (express, the SDK transport, node:fs/promises) and bun does not
+// undo those mocks between files.
 import { describe, it, expect, beforeAll } from "bun:test";
 import { startHttpServer } from "./http";
 

@@ -12,7 +12,8 @@
     "start:stdio": "bun run src/cli.ts --transport stdio",
     "start:http": "bun run src/cli.ts --transport http",
     "index": "bun run src/indexer.ts",
-    "test": "bun test && bun run vitest run"
+    "test": "bun test && bun run vitest run",
+    "test:e2e": "bun test ./src/transports/http.e2e.ts"
   },
   "devDependencies": {
     "@types/bun": "^1.2.18",
