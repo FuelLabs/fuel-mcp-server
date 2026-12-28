@@ -1,6 +1,7 @@
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import express from "express";
 import { createFuelMCPServer } from "../server.js";
+import { checkIndexHealth } from "../health.js";
 
 export interface HttpServerOptions {
   port?: number;
@@ -129,38 +130,13 @@ export async function startHttpServer(
       });
     });
 
-    const jsonParser = express.json();
-    app.get("/health", jsonParser, (_, res) => {
-      const indexPath = "./vectra_index";
-      const fs = require("fs");
-      
-      let indexStatus = "unknown";
-      let indexReady = false;
-      
-      try {
-        if (fs.existsSync(indexPath) && fs.existsSync(`${indexPath}/index.json`)) {
-          const indexFile = fs.readFileSync(`${indexPath}/index.json`, 'utf8');
-          if (indexFile.length > 0) {
-            indexStatus = "ready";
-            indexReady = true;
-          } else {
-            indexStatus = "empty";
-          }
-        } else {
-          indexStatus = "missing";
-        }
-      } catch (error) {
-        indexStatus = "error";
-      }
-      
+    // Probe endpoint: stat-only check, never reads the (large) index file.
+    app.get("/health", (_, res) => {
+      const index = checkIndexHealth();
       res.json({
-        status: indexReady ? "ok" : "degraded",
+        status: index.ready ? "ok" : "degraded",
         timestamp: new Date().toISOString(),
-        index: {
-          status: indexStatus,
-          ready: indexReady,
-          path: indexPath
-        }
+        index,
       });
     });
 
