@@ -29,6 +29,60 @@ export function log(...messages: any[]) {
     }
 }
 
+// --- Process-wide caches ---
+// The index (~166 MB index.json in prod) and the embedding model load once per
+// process and all requests share them. Before, each search made a new
+// LocalIndex and pipeline, so concurrent searches each held a full parsed copy
+// of the index and model in memory (OOM DoS).
+// The indexer init container builds the index before the server starts, so it
+// does not change during the process lifetime.
+// We cache promises so concurrent first calls share one load. A failed load is
+// evicted so the next call can retry.
+const indexCache = new Map<string, Promise<LocalIndex>>();
+const embedderCache = new Map<string, Promise<FeatureExtractionPipeline>>();
+
+function cached<T>(cache: Map<string, Promise<T>>, key: string, load: () => Promise<T>): Promise<T> {
+    let p = cache.get(key);
+    if (!p) {
+        const loading = load();
+        p = loading;
+        cache.set(key, loading);
+        loading.catch(() => {
+            if (cache.get(key) === loading) cache.delete(key);
+        });
+    }
+    return p;
+}
+
+export function getIndex(indexPath: string): Promise<LocalIndex> {
+    return cached(indexCache, indexPath, async () => {
+        log(`Loading Vectra index at ${indexPath}...`);
+        const index = new LocalIndex(indexPath);
+        if (!(await index.isIndexCreated())) {
+            throw new Error(`Vectra index not found at '${indexPath}'. Please run the indexer first.`);
+        }
+        // Parse index.json once here; later queryItems() calls reuse it.
+        await index.getIndexStats();
+        log(`Vectra index loaded.`);
+        return index;
+    });
+}
+
+export function getEmbedder(modelName: string): Promise<FeatureExtractionPipeline> {
+    return cached(embedderCache, modelName, async () => {
+        log(`Loading embedding model '${modelName}'...`);
+        const embedder = await pipeline('feature-extraction', modelName) as FeatureExtractionPipeline;
+        log(`Embedding model loaded.`);
+        return embedder;
+    });
+}
+
+/** Test-only: drop cached index and model. */
+export function clearQueryCaches(): void {
+    indexCache.clear();
+    embedderCache.clear();
+}
+
 /**
  * Improved query function with better result filtering and hybrid search
  */
@@ -48,17 +102,10 @@ export async function queryDocs(
     log(`Query: "${queryText}"`);
     log(`Number of results: ${nResults}`);
 
-    // --- Initialize Vectra Index ---
+    // --- Get cached Vectra index ---
     let index: LocalIndex;
     try {
-        log(`Connecting to Vectra index at ${indexPath}...`);
-        index = new LocalIndex(indexPath);
-        
-        if (!(await index.isIndexCreated())) {
-            throw new Error(`Vectra index not found at '${indexPath}'. Please run the indexer first.`);
-        }
-        
-        log(`Successfully connected to Vectra index.`);
+        index = await getIndex(indexPath);
     } catch (error) {
         console.error(`\n❌ Error initializing Vectra index at ${indexPath}:`, error);
         console.error(`\n   Troubleshooting Tips:`);
@@ -68,12 +115,10 @@ export async function queryDocs(
         throw new Error(`Failed to initialize Vectra index: ${error instanceof Error ? error.message : String(error)}`);
     }
 
-    // --- Initialize embedding model pipeline ---
+    // --- Get cached embedding model pipeline ---
     let embedder: FeatureExtractionPipeline;
     try {
-        log(`Loading embedding model '${modelName}'...`);
-        embedder = await pipeline('feature-extraction', modelName) as FeatureExtractionPipeline; 
-        log(`Embedding model loaded successfully.`);
+        embedder = await getEmbedder(modelName);
     } catch (error) {
         console.error(`Error loading embedding model '${modelName}':`, error);
         throw new Error(`Failed to load embedding model: ${error instanceof Error ? error.message : String(error)}`);
@@ -103,7 +148,9 @@ export async function queryDocs(
         log(`Querying Vectra index...`);
         // Get more results than requested so we can filter and still have enough
         const queryCount = Math.max(nResults * 3, 15);
-        rawResults = await index.queryItems(queryEmbedding, queryCount);
+        // vectra 0.11 signature is (vector, query, topK). Passing the count as
+        // the 2nd arg left topK undefined, so every search copied all items.
+        rawResults = await index.queryItems(queryEmbedding, queryText, queryCount);
         log(`Vectra query successful. Found ${rawResults.length} raw results.`);
     } catch (error) {
         console.error(`Error querying Vectra index:`, error);
@@ -260,7 +307,7 @@ function calculateContentQuality(content: string, metadata: any): number {
 async function performKeywordSearch(index: LocalIndex, queryText: string, queryEmbedding: number[], maxResults: number): Promise<any[]> {
     try {
         // Get more results for keyword filtering
-        const allResults = await index.queryItems(queryEmbedding, maxResults * 3);
+        const allResults = await index.queryItems(queryEmbedding, queryText, maxResults * 3);
         
         const queryTerms = queryText.toLowerCase().split(/\s+/);
         

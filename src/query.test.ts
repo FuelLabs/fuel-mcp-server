@@ -4,12 +4,14 @@ import { describe, it, expect, mock, beforeEach, afterEach } from 'bun:test';
 const mockQueryItemsFn = mock();
 const mockIsIndexCreatedFn = mock();
 const mockPipelineFn = mock();
+const mockGetIndexStatsFn = mock();
 
 // Mock Vectra
 mock.module('vectra', () => ({
     LocalIndex: mock((indexPath: string) => ({
         queryItems: mockQueryItemsFn,
         isIndexCreated: mockIsIndexCreatedFn,
+        getIndexStats: mockGetIndexStatsFn,
     }))
 }));
 
@@ -21,7 +23,7 @@ mock.module('@xenova/transformers', () => ({
 
 // Import after mocking
 import { LocalIndex } from 'vectra';
-import { queryDocs } from './query';
+import { queryDocs, clearQueryCaches } from "./query";
 
 describe('queryDocs (Enhanced Vectra - Bun Test)', () => {
     const testQuery = "What is Bun?";
@@ -60,6 +62,9 @@ describe('queryDocs (Enhanced Vectra - Bun Test)', () => {
 
     beforeEach(() => {
         // Clear all mocks
+        clearQueryCaches();
+        mockGetIndexStatsFn.mockClear();
+        mockGetIndexStatsFn.mockResolvedValue({ items: 1 });
         mockQueryItemsFn.mockClear();
         mockIsIndexCreatedFn.mockClear();
         mockPipelineFn.mockClear();
@@ -96,6 +101,7 @@ describe('queryDocs (Enhanced Vectra - Bun Test)', () => {
         const expectedQueryCount = Math.max(5 * 3, 15); // nResults * 3, minimum 15
         expect(mockQueryItemsFn).toHaveBeenCalledWith(
             expect.any(Array),
+            testQuery,
             expectedQueryCount
         );
         
@@ -122,6 +128,7 @@ describe('queryDocs (Enhanced Vectra - Bun Test)', () => {
         const expectedQueryCount = Math.max(testNResults * 3, 15);
         expect(mockQueryItemsFn).toHaveBeenCalledWith(
             expect.any(Array),
+            testQuery,
             expectedQueryCount
         );
         
@@ -277,12 +284,59 @@ describe('queryDocs (Enhanced Vectra - Bun Test)', () => {
         expect(results.length).toBeGreaterThan(0);
         
         // Should handle both text and code types
-        const textResults = results.filter(r => r.item.metadata.type === 'text');
-        const codeResults = results.filter(r => r.item.metadata.type === 'code');
+        const textResults = results.filter((r: any) => r.item.metadata.type === 'text');
+        const codeResults = results.filter((r: any) => r.item.metadata.type === 'code');
         
         // Text content should generally score higher in quality
         if (textResults.length > 0 && codeResults.length > 0) {
             expect(textResults[0].contentQuality).toBeGreaterThanOrEqual(codeResults[0].contentQuality);
         }
+    });
+
+    describe('index and model cache (DoS guard)', () => {
+        it('loads the index and model once across sequential searches', async () => {
+            await queryDocs(testQuery, testIndexPath, testModel);
+            await queryDocs(testQuery, testIndexPath, testModel);
+            await queryDocs(testQuery, testIndexPath, testModel);
+
+            expect(LocalIndex).toHaveBeenCalledTimes(1);
+            expect(mockGetIndexStatsFn).toHaveBeenCalledTimes(1);
+            expect(mockPipelineFn).toHaveBeenCalledTimes(1);
+            expect(mockQueryItemsFn).toHaveBeenCalledTimes(3);
+        });
+
+        it('shares one load across concurrent first searches', async () => {
+            await Promise.all(
+                Array.from({ length: 20 }, () => queryDocs(testQuery, testIndexPath, testModel))
+            );
+
+            expect(LocalIndex).toHaveBeenCalledTimes(1);
+            expect(mockIsIndexCreatedFn).toHaveBeenCalledTimes(1);
+            expect(mockGetIndexStatsFn).toHaveBeenCalledTimes(1);
+            expect(mockPipelineFn).toHaveBeenCalledTimes(1);
+        });
+
+        it('retries the index load after a failure', async () => {
+            mockIsIndexCreatedFn.mockResolvedValueOnce(false);
+            await expect(queryDocs(testQuery, testIndexPath)).rejects.toThrow('Vectra index not found');
+
+            await queryDocs(testQuery, testIndexPath);
+            expect(LocalIndex).toHaveBeenCalledTimes(2);
+        });
+
+        it('retries the model load after a failure', async () => {
+            mockPipelineFn.mockRejectedValueOnce(new Error('download failed'));
+            await expect(queryDocs(testQuery, testIndexPath, testModel)).rejects.toThrow('Failed to load embedding model');
+
+            await queryDocs(testQuery, testIndexPath, testModel);
+            expect(mockPipelineFn).toHaveBeenCalledTimes(2);
+        });
+
+        it('passes topK as the third queryItems argument', async () => {
+            await queryDocs(testQuery, testIndexPath, testModel, 4);
+            const call = mockQueryItemsFn.mock.calls[0]!;
+            expect(call[1]).toBe(testQuery);
+            expect(call[2]).toBe(15);
+        });
     });
 });
