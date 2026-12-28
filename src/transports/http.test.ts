@@ -31,9 +31,43 @@ mock.module("@modelcontextprotocol/sdk/server/streamableHttp.js", () => ({
   StreamableHTTPServerTransport: mock(() => mockStreamableTransport),
 }));
 
+const createFuelMCPServerMock = mock((): any => mockMCPServer);
+
 mock.module("../server.js", () => ({
-  createFuelMCPServer: mock(() => mockMCPServer),
+  createFuelMCPServer: createFuelMCPServerMock,
 }));
+
+// Copies the @modelcontextprotocol/sdk rule: a server can only be connected
+// to one transport at a time.
+function createStrictServer() {
+  let connected = false;
+  return {
+    connect: mock(async () => {
+      if (connected) throw new Error("Already connected to a transport");
+      connected = true;
+    }),
+    close: mock(async () => {
+      connected = false;
+    }),
+  };
+}
+
+function createResponse() {
+  const listeners: Record<string, Array<() => void>> = {};
+  const res: any = {
+    setHeader: mock(),
+    status: mock(() => res),
+    json: mock(() => res),
+    end: mock(() => res),
+    headersSent: false,
+    on: mock((event: string, cb: () => void) => {
+      (listeners[event] ||= []).push(cb);
+      return res;
+    }),
+    emit: (event: string) => (listeners[event] || []).forEach((cb) => cb()),
+  };
+  return res;
+}
 
 import { startHttpServer } from "./http";
 
@@ -67,6 +101,7 @@ describe("HTTP Transport Mode", () => {
 
     mockResponse = {
       setHeader: mock(),
+      on: mock(),
       status: mock(() => mockResponse),
       json: mock(() => mockResponse),
       end: mock(() => mockResponse),
@@ -340,6 +375,7 @@ describe("HTTP Transport Mode", () => {
 
     const response1 = {
       setHeader: mock(),
+      on: mock(),
       status: mock(() => response1),
       json: mock(() => response1),
       end: mock(() => response1),
@@ -366,6 +402,7 @@ describe("HTTP Transport Mode", () => {
 
     const response2 = {
       setHeader: mock(),
+      on: mock(),
       status: mock(() => response2),
       json: mock(() => response2),
       end: mock(() => response2),
@@ -417,6 +454,7 @@ describe("HTTP Transport Mode", () => {
 
     const errorResponse = {
       setHeader: mock(),
+      on: mock(),
       status: mock(() => errorResponse),
       json: mock(() => errorResponse),
       end: mock(() => errorResponse),
@@ -442,5 +480,84 @@ describe("HTTP Transport Mode", () => {
     await postHandler(errorRequest, errorResponse);
 
     expect(mockMCPServer.connect).toHaveBeenCalledWith(mockStreamableTransport);
+  });
+});
+
+describe("HTTP Transport stateless POST /mcp isolation", () => {
+  const request = () => ({
+    headers: { accept: "application/json, text/event-stream" },
+    method: "POST",
+    body: { jsonrpc: "2.0", id: 1, method: "tools/list", params: {} },
+  });
+
+  async function getPostHandler(port: number) {
+    mockApp.post.mockClear();
+    startHttpServer({ port });
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    return mockApp.post.mock.calls.find((call) => call[0] === "/mcp")![1];
+  }
+
+  beforeEach(() => {
+    createFuelMCPServerMock.mockClear();
+    createFuelMCPServerMock.mockImplementation(createStrictServer);
+    mockStreamableTransport.handleRequest.mockReset();
+    mockStreamableTransport.close.mockClear();
+    console.log = mock();
+    console.error = mock();
+  });
+
+  afterEach(() => {
+    createFuelMCPServerMock.mockImplementation(() => mockMCPServer);
+  });
+
+  it("serves sequential requests without 'Already connected' 500s", async () => {
+    const postHandler = await getPostHandler(3510);
+
+    const responses = [];
+    for (let i = 0; i < 3; i++) {
+      const res = createResponse();
+      await postHandler(request(), res);
+      responses.push(res);
+    }
+
+    for (const res of responses) {
+      expect(res.status).not.toHaveBeenCalledWith(500);
+    }
+    expect(console.error).not.toHaveBeenCalled();
+    expect(createFuelMCPServerMock).toHaveBeenCalledTimes(3);
+    expect(mockStreamableTransport.handleRequest).toHaveBeenCalledTimes(3);
+  });
+
+  it("serves concurrent requests without 'Already connected' 500s", async () => {
+    const postHandler = await getPostHandler(3511);
+    // Keep each request in flight so all of them overlap.
+    mockStreamableTransport.handleRequest.mockImplementation(
+      () => new Promise((resolve) => setTimeout(resolve, 20))
+    );
+
+    const responses = Array.from({ length: 5 }, () => createResponse());
+    await Promise.all(responses.map((res) => postHandler(request(), res)));
+
+    for (const res of responses) {
+      expect(res.status).not.toHaveBeenCalledWith(500);
+    }
+    expect(console.error).not.toHaveBeenCalled();
+    const servers = createFuelMCPServerMock.mock.results.map((r) => r.value);
+    expect(new Set(servers).size).toBe(5);
+    expect(mockStreamableTransport.handleRequest).toHaveBeenCalledTimes(5);
+  });
+
+  it("closes the per-request server and transport when the response closes", async () => {
+    const postHandler = await getPostHandler(3512);
+    const res = createResponse();
+
+    await postHandler(request(), res);
+    const server = createFuelMCPServerMock.mock.results[0]!.value;
+    expect(server.close).not.toHaveBeenCalled();
+
+    res.emit("close");
+
+    expect(server.close).toHaveBeenCalledTimes(1);
+    expect(mockStreamableTransport.close).toHaveBeenCalledTimes(1);
   });
 });

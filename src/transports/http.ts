@@ -1,7 +1,6 @@
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import express from "express";
 import { createFuelMCPServer } from "../server.js";
-import { log } from "../query.js";
 
 export interface HttpServerOptions {
   port?: number;
@@ -13,9 +12,6 @@ export async function startHttpServer(
   const port = options.port || 3500;
 
   try {
-    log("Creating Fuel MCP server instance...");
-    const server = createFuelMCPServer();
-
     const app = express();
 
     function validateAcceptHeader(
@@ -60,8 +56,17 @@ export async function startHttpServer(
           });
         }
 
+        // Stateless mode: one McpServer + transport per request. An McpServer
+        // can only be connected to one transport at a time, so a shared
+        // instance fails with "Already connected to a transport".
+        const server = createFuelMCPServer();
         const transport = new StreamableHTTPServerTransport({
           sessionIdGenerator: undefined,
+        });
+        res.on("close", () => {
+          Promise.all([transport.close(), server.close()]).catch((error) =>
+            console.error("Error closing MCP request resources:", error)
+          );
         });
 
         await server.connect(transport);
@@ -176,7 +181,6 @@ export async function startHttpServer(
       console.log("\nShutting down HTTP server...");
 
       httpServer.close(() => console.log("HTTP server shutdown complete"));
-      await server.close();
       process.exit(0);
     });
 

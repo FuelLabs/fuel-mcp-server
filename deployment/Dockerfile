@@ -22,6 +22,9 @@ RUN npm rebuild sharp
 
 COPY src/ ./src/
 COPY docs/ ./docs/
+COPY sway/ ./sway/
+# provideStdContext reads this file at runtime; fail the build if it is missing.
+RUN test -s ./sway/std_paths_data.txt
 
 ENV NODE_OPTIONS="--max-old-space-size=2048"
 
