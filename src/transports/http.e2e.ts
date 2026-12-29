@@ -5,7 +5,7 @@
 // mock.module (express, the SDK transport, node:fs/promises) and bun does not
 // undo those mocks between files.
 import { describe, it, expect, beforeAll } from "bun:test";
-import { startHttpServer } from "./http";
+import { startHttpServer, MAX_BATCH_SIZE } from "./http";
 
 const port = 3600 + Math.floor(Math.random() * 1000);
 const url = `http://127.0.0.1:${port}/mcp`;
@@ -70,6 +70,51 @@ describe("POST /mcp (real server)", () => {
       expect(body.id).toBe(ids[i]);
       expect(body.error).toBeUndefined();
     }
+  });
+
+  function postRaw(body: string, contentType = "application/json") {
+    return fetch(url, {
+      method: "POST",
+      headers: {
+        "content-type": contentType,
+        accept: "application/json, text/event-stream",
+      },
+      body,
+    });
+  }
+
+  it("rejects a body larger than the limit with 413", async () => {
+    const big = JSON.stringify({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "tools/list",
+      params: { pad: "x".repeat(300 * 1024) },
+    });
+    const res = await postRaw(big);
+    expect(res.status).toBe(413);
+    expect(((await res.json()) as any).error.code).toBe(-32600);
+  });
+
+  it("rejects a JSON-RPC batch longer than the limit with 400", async () => {
+    const batch = Array.from({ length: MAX_BATCH_SIZE + 1 }, (_, i) => ({
+      jsonrpc: "2.0",
+      id: i,
+      method: "tools/list",
+    }));
+    const res = await postRaw(JSON.stringify(batch));
+    expect(res.status).toBe(400);
+    expect(((await res.json()) as any).error.code).toBe(-32600);
+  });
+
+  it("rejects invalid JSON with a JSON-RPC parse error", async () => {
+    const res = await postRaw("{not json");
+    expect(res.status).toBe(400);
+    expect(((await res.json()) as any).error.code).toBe(-32700);
+  });
+
+  it("rejects a non-JSON Content-Type with 415", async () => {
+    const res = await postRaw("{}", "text/plain");
+    expect(res.status).toBe(415);
   });
 
   it("returns the Sway std context from provideStdContext", async () => {
