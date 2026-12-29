@@ -157,7 +157,8 @@ describe("HTTP Transport Mode", () => {
     expect(mockMCPServer.connect).toHaveBeenCalledWith(mockStreamableTransport);
     expect(mockStreamableTransport.handleRequest).toHaveBeenCalledWith(
       mockRequest,
-      mockResponse
+      mockResponse,
+      mockRequest.body
     );
 
     mockRequest.body = {
@@ -173,7 +174,8 @@ describe("HTTP Transport Mode", () => {
 
     expect(mockStreamableTransport.handleRequest).toHaveBeenCalledWith(
       mockRequest,
-      mockResponse
+      mockResponse,
+      mockRequest.body
     );
 
     mockRequest.method = "GET";
@@ -243,7 +245,8 @@ describe("HTTP Transport Mode", () => {
     expect(mockMCPServer.connect).toHaveBeenCalledWith(mockStreamableTransport);
     expect(mockStreamableTransport.handleRequest).toHaveBeenCalledWith(
       mockRequest,
-      mockResponse
+      mockResponse,
+      mockRequest.body
     );
 
     mockRequest.body = {
@@ -259,7 +262,8 @@ describe("HTTP Transport Mode", () => {
 
     expect(mockStreamableTransport.handleRequest).toHaveBeenCalledWith(
       mockRequest,
-      mockResponse
+      mockResponse,
+      mockRequest.body
     );
 
     mockRequest.body = {
@@ -275,7 +279,8 @@ describe("HTTP Transport Mode", () => {
 
     expect(mockStreamableTransport.handleRequest).toHaveBeenCalledWith(
       mockRequest,
-      mockResponse
+      mockResponse,
+      mockRequest.body
     );
 
     expect(mockApp.listen).toHaveBeenCalledWith(
@@ -418,11 +423,13 @@ describe("HTTP Transport Mode", () => {
     expect(mockStreamableTransport.handleRequest).toHaveBeenCalledTimes(2);
     expect(mockStreamableTransport.handleRequest).toHaveBeenCalledWith(
       request1,
-      response1
+      response1,
+      request1.body
     );
     expect(mockStreamableTransport.handleRequest).toHaveBeenCalledWith(
       request2,
-      response2
+      response2,
+      request2.body
     );
   });
 

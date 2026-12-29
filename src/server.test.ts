@@ -70,20 +70,19 @@ describe("searchFuelDocs tool", () => {
     );
   });
 
-  it("rejects oversized query and nResults", async () => {
-    await expect(
-      client.callTool({
-        name: "searchFuelDocs",
-        arguments: { query: "a".repeat(MAX_QUERY_LENGTH + 1) },
-      })
-    ).rejects.toThrow(/Invalid arguments/);
+  // The SDK returns input validation failures as an isError tool result.
+  async function expectInvalid(args: Record<string, unknown>) {
+    const res: any = await client.callTool({
+      name: "searchFuelDocs",
+      arguments: args,
+    });
+    expect(res.isError).toBe(true);
+    expect(res.content[0].text).toMatch(/validation error/i);
+  }
 
-    await expect(
-      client.callTool({
-        name: "searchFuelDocs",
-        arguments: { query: "sway", nResults: MAX_RESULTS + 1 },
-      })
-    ).rejects.toThrow(/Invalid arguments/);
+  it("rejects oversized query and nResults", async () => {
+    await expectInvalid({ query: "a".repeat(MAX_QUERY_LENGTH + 1) });
+    await expectInvalid({ query: "sway", nResults: MAX_RESULTS + 1 });
     expect(mockQueryDocs).not.toHaveBeenCalled();
   });
 });
